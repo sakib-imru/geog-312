@@ -40,10 +40,15 @@ You need a Google Cloud project registered for Earth Engine. Put its ID in `PROJ
 ```
 
 ```{code-cell} ipython3
+from io import BytesIO
+
 import ee
 import geemap
 import matplotlib.pyplot as plt
 import pandas as pd
+import requests
+from matplotlib.patches import Patch
+from PIL import Image
 
 PROJECT = "your-ee-project-id"
 
@@ -333,6 +338,43 @@ m.add_legend(
 m
 ```
 
+The same maps as a still image, for reports or anywhere the slider doesn't work:
+
+```{code-cell} ipython3
+UNCHANGED = "#e4e4e4"
+
+
+def draw_map(ax, image, title):
+    """Draw a 0-5 class image, where 0 is unchanged land."""
+    palette = [c.strip("#") for c in [UNCHANGED, *COLORS.values()]]
+    url = image.getThumbURL(
+        {
+            "min": 0,
+            "max": 5,
+            "palette": palette,
+            "region": aoi,
+            "dimensions": 900,
+            "crs": CRS,
+            "format": "png",
+        }
+    )
+    response = requests.get(url, timeout=300)
+    response.raise_for_status()
+    ax.imshow(Image.open(BytesIO(response.content)))
+    ax.set_title(title, loc="left")
+    ax.axis("off")
+
+
+class_patches = [Patch(color=COLORS[c], label=CLASSES[c]) for c in CLASSES]
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 5.5))
+for ax, year in zip(axes, [EPOCHS[0], EPOCHS[-1]]):
+    draw_map(ax, land_cover(year), f"Land cover, {year}")
+fig.legend(handles=class_patches, loc="lower center", ncol=5, frameon=False)
+fig.savefig("boalkhali_maps.png", dpi=200, bbox_inches="tight")
+plt.show()
+```
+
 ## 5. Area of each class
 
 `Mapped %` is the share of the upazila with at least one clear image. If it is well below 100% for a year, treat that year's areas with caution.
@@ -459,6 +501,24 @@ flows = flows[flows["from"] != flows["to"]].sort_values("km2", ascending=False)
 changed_share = flows["km2"].sum() / transitions.to_numpy().sum()
 print(f"Land that changed class, {first} to {last}: {changed_share:.1%}")
 flows.head(8).round(2)
+```
+
+This map shows where the change happened. Coloured areas changed class and show what they are now. Grey areas stayed the same.
+
+```{code-cell} ipython3
+before, after = land_cover(first), land_cover(last)
+changed_to = after.where(after.eq(before), 0).updateMask(before.mask())
+
+fig, ax = plt.subplots(figsize=(10, 6.5))
+draw_map(ax, changed_to, f"Land that changed class, {first} to {last}")
+fig.legend(
+    handles=[Patch(color=UNCHANGED, label="No change"), *class_patches],
+    loc="lower center",
+    ncol=3,
+    frameon=False,
+)
+fig.savefig("boalkhali_change_map.png", dpi=200, bbox_inches="tight")
+plt.show()
 ```
 
 ## 7. Cross-check with Dynamic World
