@@ -659,6 +659,8 @@ function addExports() {
 // 10. Check the boundary, then start
 // ---------------------------------------------------------------------------
 
+print('Script version 2');
+
 ee.Dictionary({
   polygons: aoiFc.size(),
   names: aoiFc.aggregate_array('shapeName'),
