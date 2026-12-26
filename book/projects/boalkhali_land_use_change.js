@@ -70,7 +70,9 @@ function loadLandsat(asset, bands, start, end, toOli) {
       // QA_PIXEL bits 0-4: fill, dilated cloud, cirrus, cloud, cloud shadow
       var clear = img.select('QA_PIXEL').bitwiseAnd(31).eq(0);
       var unsaturated = img.select('QA_RADSAT').eq(0);
+      // toFloat gives every sensor the same number type, so they can be combined.
       return ee.Image(sr.clamp(0.0001, 1)
+        .toFloat()
         .updateMask(clear)
         .updateMask(unsaturated)
         .copyProperties(img, ['system:time_start']));
@@ -87,11 +89,12 @@ function drySeasons(first, last) {
   return landsat.filterDate((first - 1) + '-11-01', last + '-04-01');
 }
 
-// A fully masked image keeps the bands present when a season has no scenes.
-var blank = ee.Image.constant([0, 0, 0, 0, 0, 0]).toDouble().rename(BANDS).updateMask(0);
+// Used in place of the median when a season has no scenes. It is never mixed with
+// Landsat images, because Earth Engine rejects collections with different types.
+var blank = ee.Image.constant([0, 0, 0, 0, 0, 0]).toFloat().rename(BANDS).updateMask(0);
 
 function medianWithIndices(collection) {
-  var img = collection.merge(ee.ImageCollection([blank])).median();
+  var img = ee.Image(ee.Algorithms.If(collection.size().gt(0), collection.median(), blank));
   return img.addBands([
     img.normalizedDifference(['nir', 'red']).rename('NDVI'),
     img.normalizedDifference(['swir1', 'nir']).rename('NDBI'),
@@ -415,6 +418,9 @@ function showTreeLoss(result) {
 
 function showFindings() {
   heading('Main findings, ' + FIRST + ' to ' + LAST);
+  if (results.failed) {
+    print('INCOMPLETE: at least one step above failed, so some findings are missing.');
+  }
   if (results.changedShare !== undefined) {
     print('• ' + round(100 * results.changedShare, 0) + '% of the mapped land changed class.');
   }
@@ -533,8 +539,11 @@ function runSteps(index) {
   var step = steps[index];
   step.value().evaluate(function(result, error) {
     if (error) {
-      print('Step failed (' + step.name + '): ' + error +
-        ' If it timed out, lower POINTS_PER_CLASS or run the exports in the Tasks tab.');
+      results.failed = true;
+      print('Step failed (' + step.name + '): ' + error);
+      if (/timed out|memory/i.test(error)) {
+        print('Lower POINTS_PER_CLASS and run again, or use the exports in the Tasks tab.');
+      }
       if (step.failed) {
         step.failed();
       }
